@@ -9,8 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,6 +32,7 @@ type GitHub struct {
 	client             *http.Client
 	downloadClient     *http.Client
 	filter             *releaseFilter
+	match              string
 	cacheDir           string
 	apiBase            string
 	SkipHTTPCache      bool // Set to true to bypass ETag checks
@@ -69,6 +70,7 @@ func newGitHub(cfg *config.Config, opts Options) (*GitHub, error) {
 		client:         newSecureHTTPClient(30*time.Second, tor),
 		downloadClient: newDownloadHTTPClient(tor),
 		filter:         filter,
+		match:          cfg.Match,
 		cacheDir:       sourceCacheDir(opts.CacheDir, "github"),
 		moved:          newMovedProbe(opts.OnMoved, url, repoPath, config.GetGitHubRepo),
 	}, nil
@@ -101,7 +103,7 @@ type githubAsset struct {
 }
 
 func (g *GitHub) cacheFilePath() string {
-	return filepath.Join(g.cacheDir, filepath.Base(g.owner)+"_"+filepath.Base(g.repo)+".json")
+	return sourceCacheFile(g.cacheDir, g.owner, g.repo, g.match, g.filter.patternString(), strconv.FormatBool(g.IncludePreReleases))
 }
 
 func (g *GitHub) loadCache() *githubCache {

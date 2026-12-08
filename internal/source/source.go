@@ -3,6 +3,8 @@ package source
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"mime"
@@ -157,6 +159,18 @@ func sourceCacheDir(base, kind string) string {
 		base = dir
 	}
 	return filepath.Join(base, "zsp", kind)
+}
+
+// sourceCacheFile returns the validator cache file path inside dir for the
+// given key parts. Each part is length-prefixed so distinct tuples cannot
+// collide.
+func sourceCacheFile(dir string, parts ...string) string {
+	h := sha256.New()
+	for _, part := range parts {
+		fmt.Fprintf(h, "%d:%s\x00", len(part), part)
+	}
+	sum := h.Sum(nil)
+	return filepath.Join(dir, hex.EncodeToString(sum[:8])+".json")
 }
 
 // NewWithOptions creates a new source with options.

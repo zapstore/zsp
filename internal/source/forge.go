@@ -54,7 +54,8 @@ func newForgeRequest(ctx context.Context, kind config.SourceType, rawURL string)
 
 // releaseFilter selects releases by tag or name. A nil filter selects all.
 type releaseFilter struct {
-	re *regexp.Regexp
+	pattern string
+	re      *regexp.Regexp
 }
 
 // newReleaseFilter compiles release_filter once. An empty pattern yields a nil
@@ -67,7 +68,14 @@ func newReleaseFilter(pattern string) (*releaseFilter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid release filter %q: %w", pattern, err)
 	}
-	return &releaseFilter{re: re}, nil
+	return &releaseFilter{pattern: pattern, re: re}, nil
+}
+
+func (f *releaseFilter) patternString() string {
+	if f == nil {
+		return ""
+	}
+	return f.pattern
 }
 
 // matches reports whether the tag or any of the names matches the filter.

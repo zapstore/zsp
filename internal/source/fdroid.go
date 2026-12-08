@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/zapstore/zsp/v2/internal/config"
@@ -20,6 +19,8 @@ import (
 type FDroid struct {
 	repoInfo      *config.FDroidRepoInfo
 	client        *http.Client
+	match         string
+	releaseFilter string
 	cacheDir      string
 	SkipHTTPCache bool // Set to true to bypass validator checks
 	pendingCache  *fdroidCache
@@ -56,9 +57,11 @@ func newFDroid(cfg *config.Config, opts Options) (*FDroid, error) {
 	}
 
 	return &FDroid{
-		repoInfo: repoInfo,
-		client:   newDownloadHTTPClient(opts.tor()), // No total timeout, uses stall detection
-		cacheDir: sourceCacheDir(opts.CacheDir, "fdroid"),
+		repoInfo:      repoInfo,
+		client:        newDownloadHTTPClient(opts.tor()), // No total timeout, uses stall detection
+		match:         cfg.Match,
+		releaseFilter: cfg.ReleaseFilter,
+		cacheDir:      sourceCacheDir(opts.CacheDir, "fdroid"),
 	}, nil
 }
 
@@ -230,8 +233,7 @@ func (v *fdroidPackageVersion) fingerprint() string {
 }
 
 func (f *FDroid) cacheFilePath() string {
-	sum := sha256.Sum256([]byte(f.repoInfo.IndexURL + "\x00" + f.repoInfo.PackageID))
-	return filepath.Join(f.cacheDir, hex.EncodeToString(sum[:8])+".json")
+	return sourceCacheFile(f.cacheDir, f.repoInfo.IndexURL, f.repoInfo.PackageID, f.match, f.releaseFilter)
 }
 
 func (f *FDroid) loadCache() *fdroidCache {

@@ -1152,6 +1152,17 @@ func TestFetchKeepsValidatorsInHTTPCacheDir(t *testing.T) {
 	if _, err := Fetch(t.Context(), config, options); !errors.Is(err, ErrNoNewAPK) {
 		t.Fatalf("second Fetch() = %v, want ErrNoNewAPK", err)
 	}
+
+	other := config
+	other.Match = `\.apk$`
+	second, err := Fetch(t.Context(), other, options)
+	if err != nil {
+		t.Fatalf("Fetch() with different Match = %v, want fresh APK", err)
+	}
+	t.Cleanup(func() { closeAPKs(second) })
+	if _, err := Fetch(t.Context(), other, options); !errors.Is(err, ErrNoNewAPK) {
+		t.Fatalf("second Fetch() with different Match = %v, want ErrNoNewAPK", err)
+	}
 }
 
 func TestFetchWarnsWhenHTTPCacheCannotBeSaved(t *testing.T) {

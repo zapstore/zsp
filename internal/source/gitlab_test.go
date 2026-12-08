@@ -869,3 +869,56 @@ func TestGitLabDownloadRejectsDigestMismatch(t *testing.T) {
 		t.Fatalf("Download() error = %v, want ErrChecksumMismatch", err)
 	}
 }
+
+func TestGitLabCacheKeyIsolatesSelectors(t *testing.T) {
+	const body = `[{"tag_name":"v1.0.0","name":"1.0.0","assets":{"links":[{"name":"app-full.apk","url":"https://example.com/app-full.apk"},{"name":"app-offline.apk","url":"https://example.com/app-offline.apk"}]}}]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+
+	cacheDir := t.TempDir()
+	filterV1, err := newReleaseFilter(`^v1\.`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSource := func(match string, filter *releaseFilter, prerelease bool) *GitLab {
+		return &GitLab{
+			baseURL:            server.URL,
+			repoPath:           "group/app",
+			projectID:          "app",
+			numericProjectID:   1,
+			match:              match,
+			filter:             filter,
+			IncludePreReleases: prerelease,
+			client:             server.Client(),
+			cacheDir:           cacheDir,
+		}
+	}
+
+	full := newSource(`app-full\.apk$`, nil, false)
+	offline := newSource(`app-offline\.apk$`, nil, false)
+	filtered := newSource(`app-full\.apk$`, filterV1, false)
+	pre := newSource(`app-full\.apk$`, nil, true)
+
+	if _, err := full.FetchLatestRelease(t.Context()); err != nil {
+		t.Fatalf("full first FetchLatestRelease() = %v", err)
+	}
+	if err := full.CommitCache(); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, src := range map[string]*GitLab{
+		"different match":          offline,
+		"different release_filter": filtered,
+		"include pre-releases":     pre,
+	} {
+		if _, err := src.FetchLatestRelease(t.Context()); err != nil {
+			t.Fatalf("%s: FetchLatestRelease() = %v, want fresh release", name, err)
+		}
+	}
+
+	if _, err := full.FetchLatestRelease(t.Context()); !errors.Is(err, ErrNotModified) {
+		t.Fatalf("full second FetchLatestRelease() = %v, want ErrNotModified", err)
+	}
+}

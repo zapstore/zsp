@@ -319,3 +319,58 @@ func TestGitHubRateLimitHintWithoutToken(t *testing.T) {
 		})
 	}
 }
+
+func TestGitHubCacheKeyIsolatesSelectors(t *testing.T) {
+	const etag = `"rel-1"`
+	const body = `{"tag_name":"v1.0.0","name":"1.0.0","draft":false,"prerelease":false,"assets":[{"name":"app-full.apk","browser_download_url":"https://example.com/app-full.apk","size":1},{"name":"app-offline.apk","browser_download_url":"https://example.com/app-offline.apk","size":1}]}`
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("If-None-Match") == etag {
+			writer.WriteHeader(http.StatusNotModified)
+			return
+		}
+		writer.Header().Set("ETag", etag)
+		_, _ = writer.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+
+	cacheDir := t.TempDir()
+	filterV1, err := newReleaseFilter(`^v1\.`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := &GitHub{owner: "owner", repo: "repo", match: `app-full\.apk$`, client: server.Client(), cacheDir: cacheDir, apiBase: server.URL}
+	offline := &GitHub{owner: "owner", repo: "repo", match: `app-offline\.apk$`, client: server.Client(), cacheDir: cacheDir, apiBase: server.URL}
+	filtered := &GitHub{owner: "owner", repo: "repo", match: `app-full\.apk$`, filter: filterV1, client: server.Client(), cacheDir: cacheDir, apiBase: server.URL}
+
+	if _, err := full.FetchLatestRelease(t.Context()); err != nil {
+		t.Fatalf("full first FetchLatestRelease() = %v", err)
+	}
+	if err := full.CommitCache(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A second config for the same repository with a different match must not
+	// hit the first config's cached ETag.
+	if _, err := offline.FetchLatestRelease(t.Context()); err != nil {
+		t.Fatalf("offline first FetchLatestRelease() = %v, want fresh release", err)
+	}
+	if err := offline.CommitCache(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A different release_filter also gets its own cache entry.
+	if _, err := filtered.FetchLatestRelease(t.Context()); err != nil {
+		t.Fatalf("filtered first FetchLatestRelease() = %v, want fresh release", err)
+	}
+
+	// Clearing one selector's cache must leave the other cached.
+	if err := offline.ClearHTTPCache(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := full.FetchLatestRelease(t.Context()); !errors.Is(err, ErrNotModified) {
+		t.Fatalf("full second FetchLatestRelease() = %v, want ErrNotModified", err)
+	}
+	if _, err := offline.FetchLatestRelease(t.Context()); err != nil {
+		t.Fatalf("offline FetchLatestRelease() after clear = %v", err)
+	}
+}

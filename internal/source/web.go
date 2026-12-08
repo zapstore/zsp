@@ -3,8 +3,6 @@ package source
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -480,8 +478,7 @@ func (w *Web) cacheFilePath() string {
 	if cacheKey == "" && w.cfg.ReleaseSource.Asset != nil {
 		cacheKey = w.cfg.ReleaseSource.Asset.URL
 	}
-	sum := sha256.Sum256([]byte(cacheKey))
-	return filepath.Join(w.cacheDir, hex.EncodeToString(sum[:8])+".json")
+	return sourceCacheFile(w.cacheDir, cacheKey, w.cfg.Match, w.cfg.ReleaseFilter)
 }
 
 func (w *Web) loadCache() *webCache {

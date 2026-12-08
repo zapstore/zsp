@@ -12,9 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,6 +63,7 @@ type GitLab struct {
 	client             *http.Client
 	downloadClient     *http.Client
 	filter             *releaseFilter
+	match              string
 	cacheDir           string
 	SkipHTTPCache      bool
 	IncludePreReleases bool
@@ -99,6 +100,7 @@ func newGitLab(cfg *config.Config, opts Options) (*GitLab, error) {
 		client:         newSecureHTTPClient(30*time.Second, tor),
 		downloadClient: newDownloadHTTPClient(tor),
 		filter:         filter,
+		match:          cfg.Match,
 		cacheDir:       sourceCacheDir(opts.CacheDir, "gitlab"),
 		moved: newMovedProbe(opts.OnMoved, repoURL, repoPath, func(rawURL string) string {
 			_, path := config.GetGitLabRepoWithBase(rawURL)
@@ -218,15 +220,7 @@ func (g *GitLab) FetchLatestRelease(ctx context.Context) (*Release, error) {
 }
 
 func (g *GitLab) cacheFilePath() string {
-	parts := strings.Split(g.repoPath, "/")
-	for i, part := range parts {
-		parts[i] = filepath.Base(part)
-	}
-	name := strings.Join(parts, "_")
-	if name == "" || name == "." || name == ".." {
-		name = "project"
-	}
-	return filepath.Join(g.cacheDir, name+".json")
+	return sourceCacheFile(g.cacheDir, g.baseURL, g.repoPath, g.match, g.filter.patternString(), strconv.FormatBool(g.IncludePreReleases))
 }
 
 func (g *GitLab) loadCache() *gitlabCache {
