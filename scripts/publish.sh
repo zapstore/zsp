@@ -20,17 +20,22 @@ done
 
 gh auth status >/dev/null
 
+notes=$(mktemp)
+trap 'rm -f "$notes"' EXIT
+"$(dirname "$0")/release-notes.sh" "$tag" > "$notes"
+
 if gh release view "$tag" --repo zapstore/zsp >/dev/null 2>&1; then
 	# shellcheck disable=SC2086
 	gh release upload "$tag" --repo zapstore/zsp --clobber $files
+	gh release edit "$tag" --repo zapstore/zsp --notes-file "$notes"
 else
 	# shellcheck disable=SC2086
-	gh release create "$tag" --repo zapstore/zsp --title "$tag" --generate-notes $files
+	gh release create "$tag" --repo zapstore/zsp --title "$tag" --notes-file "$notes" $files
 fi
 echo "release: $(gh release view "$tag" --repo zapstore/zsp --json url -q .url)"
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+trap 'rm -rf "$notes" "$work"' EXIT
 gh repo clone "$tap" "$work/tap" -- --quiet
 mkdir -p "$work/tap/Formula"
 cp "$dist/zsp.rb" "$work/tap/Formula/zsp.rb"
