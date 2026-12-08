@@ -41,6 +41,7 @@ export CGO_LDFLAGS
 # Integration tests build from *_DIR unless *_BINARY is set.
 RELAY_DIR ?= $(abspath ../relay)
 HOTBOX_DIR ?= $(abspath ../hotbox)
+WEBAPP_DIR ?= $(abspath ../webapp)
 
 .DEFAULT_GOAL := help
 .PHONY: help build darwin-arm64 linux-arm64 linux-amd64 release release-assets clean test test-unit test-integration test-release
@@ -77,12 +78,15 @@ linux-amd64: ## Linux amd64 → dist/ only
 
 # Tag, build, push, and upload. release-assets runs in a second make so the
 # tag from scripts/tag.sh is the version stamped into the binaries.
-release: ## Tag HEAD, build, upload the GitHub release, and update the Homebrew tap
+release: ## Tag HEAD, build, upload the GitHub release, update Homebrew, and bump webapp
 	scripts/tag.sh $(VERSION)
 	$(MAKE) release-assets
 	@tag=$$(git describe --tags --exact-match HEAD); \
 	git push origin HEAD "$$tag"; \
-	scripts/publish.sh $$tag dist
+	scripts/publish.sh $$tag dist; \
+	if [ -f "$(WEBAPP_DIR)/lib/zsp.ts" ]; then \
+		scripts/webapp-zsp.sh "$${tag#v}" dist "$(WEBAPP_DIR)/lib/zsp.ts"; \
+	fi
 
 release-assets:
 	$(MAKE) darwin-arm64
