@@ -1069,3 +1069,168 @@ func TestReadZipFileEnforcesLimitOnActualBytes(t *testing.T) {
 		t.Fatalf("readZipFile() = %d bytes, %v, want 2048 bytes", len(data), err)
 	}
 }
+
+func feedXMLTokens(t *testing.T, collector *vectorSVGCollector, tokens ...xml.Token) {
+	t.Helper()
+	for _, tok := range tokens {
+		if err := collector.EncodeToken(tok); err != nil {
+			t.Fatalf("EncodeToken(%#v): %v", tok, err)
+		}
+	}
+}
+
+func startEl(name string, attrs ...[2]string) xml.StartElement {
+	el := xml.StartElement{Name: xml.Name{Local: name}}
+	for _, a := range attrs {
+		el.Attr = append(el.Attr, xml.Attr{Name: xml.Name{Local: a[0]}, Value: a[1]})
+	}
+	return el
+}
+
+func endEl(name string) xml.EndElement {
+	return xml.EndElement{Name: xml.Name{Local: name}}
+}
+
+func TestVectorSVGCollectorClipPath(t *testing.T) {
+	const size = 100
+
+	t.Run("clip applies only to subsequent siblings in same group", func(t *testing.T) {
+		c := newVectorSVGCollector(nil, size)
+		feedXMLTokens(t, c,
+			startEl("vector", [2]string{"viewportWidth", "100"}, [2]string{"viewportHeight", "100"}),
+			// Group with a path before clip-path, a left-half clip-path, and a full-bleed red path after it.
+			startEl("group"),
+			startEl("path", [2]string{"pathData", "M80,10 H95 V25 H80 Z"}, [2]string{"fillColor", "#0000ff"}),
+			startEl("clip-path", [2]string{"pathData", "M0,0 H50 V100 H0 Z"}),
+			startEl("path", [2]string{"pathData", "M0,0 H100 V100 H0 Z"}, [2]string{"fillColor", "#ff0000"}),
+			endEl("group"),
+			// Sibling after the group must NOT be clipped by the group's clip-path.
+			startEl("path", [2]string{"pathData", "M70,70 H90 V90 H70 Z"}, [2]string{"fillColor", "#00ff00"}),
+			endEl("vector"),
+		)
+		img, err := c.render()
+		if err != nil {
+			t.Fatalf("render(): %v", err)
+		}
+		// Inside clip: red.
+		if got := img.RGBAAt(25, 50); got.R < 240 || got.G > 10 || got.B > 10 || got.A < 240 {
+			t.Errorf("inside clip (25,50) = %v, want red", got)
+		}
+		// Outside clip, before clip-path: blue remains unclipped.
+		if got := img.RGBAAt(87, 17); got.B < 240 || got.R > 10 || got.A < 240 {
+			t.Errorf("before clip-path (87,17) = %v, want blue", got)
+		}
+		// Outside clip, no earlier or later path: transparent.
+		if got := img.RGBAAt(75, 50); got.A != 0 {
+			t.Errorf("clipped region (75,50) = %v, want transparent", got)
+		}
+		// After group closes: green is not clipped.
+		if got := img.RGBAAt(80, 80); got.G < 240 || got.R > 10 || got.A < 240 {
+			t.Errorf("after group (80,80) = %v, want green", got)
+		}
+	})
+
+	t.Run("multiple and nested clip-paths intersect with group transforms", func(t *testing.T) {
+		c := newVectorSVGCollector(nil, size)
+		feedXMLTokens(t, c,
+			startEl("vector", [2]string{"viewportWidth", "100"}, [2]string{"viewportHeight", "100"}),
+			startEl("group"),
+			// Parent clips to x in [0, 60].
+			startEl("clip-path", [2]string{"pathData", "M0,0 H60 V100 H0 Z"}),
+			// Nested group translated by +20 on x, clipping local [0, 60] => global [20, 80].
+			// Intersection is global x in [20, 60].
+			startEl("group", [2]string{"translateX", "20"}),
+			startEl("clip-path", [2]string{"pathData", "M0,0 H60 V100 H0 Z"}),
+			startEl("path", [2]string{"pathData", "M-20,0 H80 V100 H-20 Z"}, [2]string{"fillColor", "#ff00ff"}),
+			endEl("group"),
+			endEl("group"),
+			endEl("vector"),
+		)
+		img, err := c.render()
+		if err != nil {
+			t.Fatalf("render(): %v", err)
+		}
+		// x=10 is outside child clip ([20,80]).
+		if got := img.RGBAAt(10, 50); got.A != 0 {
+			t.Errorf("(10,50) = %v, want transparent", got)
+		}
+		// x=40 is inside intersection ([20,60]).
+		if got := img.RGBAAt(40, 50); got.R < 240 || got.B < 240 || got.A < 240 {
+			t.Errorf("(40,50) = %v, want magenta", got)
+		}
+		// x=70 is outside parent clip ([0,60]).
+		if got := img.RGBAAt(70, 50); got.A != 0 {
+			t.Errorf("(70,50) = %v, want transparent", got)
+		}
+	})
+
+	t.Run("empty clip-path clips everything", func(t *testing.T) {
+		c := newVectorSVGCollector(nil, size)
+		feedXMLTokens(t, c,
+			startEl("vector", [2]string{"viewportWidth", "100"}, [2]string{"viewportHeight", "100"}),
+			startEl("group"),
+			startEl("clip-path", [2]string{"pathData", ""}),
+			startEl("path", [2]string{"pathData", "M0,0 H100 V100 H0 Z"}, [2]string{"fillColor", "#ff0000"}),
+			endEl("group"),
+			endEl("vector"),
+		)
+		img, err := c.render()
+		if err != nil {
+			t.Fatalf("render(): %v", err)
+		}
+		if hasVisiblePixel(img) {
+			t.Error("expected empty clip-path to leave image blank")
+		}
+	})
+}
+
+func TestExtractIconDoesNotFallBackToArbitraryResPNG(t *testing.T) {
+	// Build a PNG larger than 1 KB so the old last-resort heuristic would pick it.
+	var bigPNG bytes.Buffer
+	img := image.NewNRGBA(image.Rect(0, 0, 128, 128))
+	var state uint32 = 1
+	for y := range 128 {
+		for x := range 128 {
+			state = state*1664525 + 1013904223
+			img.SetNRGBA(x, y, color.NRGBA{R: uint8(state >> 24), G: uint8(state >> 16), B: uint8(state >> 8), A: 0xff})
+		}
+	}
+	if err := png.Encode(&bigPNG, img); err != nil {
+		t.Fatal(err)
+	}
+	if bigPNG.Len() <= 1024 {
+		t.Fatalf("test PNG too small: %d bytes", bigPNG.Len())
+	}
+
+	// Archive with an unrelated PNG in res/ and no launcher icon.
+	zipPath := writeABIZip(t, map[string][]byte{
+		"res/gK.png": bigPNG.Bytes(),
+		"res/BW.xml": []byte("not-valid-binary-xml"),
+	})
+	files := openZipFiles(t, zipPath)
+	byName := make(map[string]*zip.File, len(files))
+	for _, f := range files {
+		byName[f.Name] = f
+	}
+	archive := &apkArchive{files: files, byName: byName}
+
+	// No manifest icon -> extractIconManually must NOT return res/gK.png.
+	if got, err := archive.extractIcon(manifestInfo{}); err == nil {
+		t.Fatalf("extractIcon(empty manifest) = %d bytes, want error (must not pick unrelated res/gK.png)", len(got))
+	}
+
+	// Manifest names an unrenderable icon resource -> must NOT fall back to extractIconManually.
+	zipPath2 := writeABIZip(t, map[string][]byte{
+		"res/BW.xml":                            []byte("not-valid-binary-xml"),
+		"res/mipmap-xxxhdpi-v4/ic_launcher.png": bigPNG.Bytes(),
+	})
+	files2 := openZipFiles(t, zipPath2)
+	byName2 := make(map[string]*zip.File, len(files2))
+	for _, f := range files2 {
+		byName2[f.Name] = f
+	}
+	archive2 := &apkArchive{files: files2, byName: byName2}
+	if got, err := archive2.extractIcon(manifestInfo{Icon: "res/BW.xml"}); err == nil {
+		t.Fatalf("extractIcon(unrenderable manifest icon) = %d bytes, want error", len(got))
+	}
+}

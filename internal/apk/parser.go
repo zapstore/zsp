@@ -962,22 +962,20 @@ func (a *apkArchive) extractIcon(manifest manifestInfo) (icon []byte, err error)
 			icon, err = nil, malformedInput(r)
 		}
 	}()
-	if icon, err := a.iconFromResource(manifest.Icon, manifest.IconRef); err == nil {
-		return icon, nil
+	paths := a.iconPaths(manifest.Icon, manifest.IconRef)
+	if len(paths) > 0 {
+		return a.iconFromPaths(paths)
 	}
 	return a.extractIconManually()
 }
 
-// iconFromResource reads the manifest's icon resource. apkparser resolves it
-// to a single config and cannot list the others, so the density table adds
-// the rest. The widest bitmap wins unless an adaptive icon renders wider. An
-// adaptive icon whose background cannot be rendered is used only when there
-// is no bitmap, which carries its own background.
-func (a *apkArchive) iconFromResource(icon, iconRef string) ([]byte, error) {
-	paths := a.iconPaths(icon, iconRef)
-	if len(paths) == 0 {
-		return nil, errors.New("application icon resource is missing")
-	}
+// iconFromPaths reads the manifest's resolved icon resource paths. apkparser
+// resolves it to a single config and cannot list the others, so the density
+// table adds the rest. The widest bitmap wins unless an adaptive icon renders
+// wider. An adaptive icon whose background cannot be rendered is used only when
+// there is no bitmap, which carries its own background. When no bitmap or
+// adaptive icon can be used, a plain vector resource is rendered directly.
+func (a *apkArchive) iconFromPaths(paths []string) ([]byte, error) {
 	var bitmaps, layers []string
 	for _, name := range paths {
 		if strings.EqualFold(path.Ext(name), ".xml") {
@@ -1002,6 +1000,17 @@ func (a *apkArchive) iconFromResource(icon, iconRef string) ([]byte, error) {
 		}
 	}
 	if bitmap == nil {
+		for _, name := range layers {
+			data, err := a.readEntry(name, maxAPKResourceSize)
+			if err != nil {
+				continue
+			}
+			img, err := a.renderVectorAt(name, data, adaptiveIconSize)
+			if err != nil {
+				continue
+			}
+			return encodePNG(img)
+		}
 		if bitmapErr == nil {
 			bitmapErr = errors.New("application icon has no bitmap")
 		}
@@ -1404,39 +1413,35 @@ func opaque(c color.NRGBA) *image.Uniform {
 
 // rasterize draws an SVG icon at adaptiveLayerSize over transparency.
 func rasterize(icon *oksvg.SvgIcon) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, adaptiveLayerSize, adaptiveLayerSize))
-	icon.SetTarget(0, 0, adaptiveLayerSize, adaptiveLayerSize)
-	scanner := rasterx.NewScannerGV(adaptiveLayerSize, adaptiveLayerSize, img, img.Bounds())
-	icon.Draw(rasterx.NewDasher(adaptiveLayerSize, adaptiveLayerSize, scanner), 1)
+	return rasterizeAt(icon, adaptiveLayerSize)
+}
+
+// rasterizeAt draws an SVG icon at size x size pixels over transparency.
+func rasterizeAt(icon *oksvg.SvgIcon, size int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	icon.SetTarget(0, 0, float64(size), float64(size))
+	scanner := rasterx.NewScannerGV(size, size, img, img.Bounds())
+	icon.Draw(rasterx.NewDasher(size, size, scanner), 1)
 	return img
 }
 
 // renderVector renders a vector drawable at adaptiveLayerSize over
 // transparency.
 func (a *apkArchive) renderVector(name string, data []byte) (*image.RGBA, error) {
-	collector := vectorSVGCollector{archive: a, size: adaptiveLayerSize}
-	if err := apkparser.ParseXml(bytes.NewReader(data), &collector, a.table); err != nil {
+	return a.renderVectorAt(name, data, adaptiveLayerSize)
+}
+
+// renderVectorAt renders a vector drawable at size x size pixels over
+// transparency.
+func (a *apkArchive) renderVectorAt(name string, data []byte, size int) (*image.RGBA, error) {
+	collector := newVectorSVGCollector(a, size)
+	if err := apkparser.ParseXml(bytes.NewReader(data), collector, a.table); err != nil {
 		return nil, fmt.Errorf("parse vector resource %q: %w", name, err)
 	}
-	// oksvg cannot clip, and an unclipped path can cover the whole layer.
-	if collector.clipped {
-		return nil, fmt.Errorf("vector %q uses an unsupported clip path", name)
-	}
-	svg, err := collector.svg()
+	img, err := collector.render()
 	if err != nil {
 		return nil, err
 	}
-	icon, err := oksvg.ReadIconStream(strings.NewReader(svg))
-	if err != nil {
-		return nil, fmt.Errorf("read vector SVG: %w", err)
-	}
-	if len(icon.SVGPaths) == len(collector.nonZero) {
-		for i := range icon.SVGPaths {
-			icon.SVGPaths[i].UseNonZeroWinding = collector.nonZero[i]
-		}
-	}
-
-	img := rasterize(icon)
 	// Gradients and theme colors render as nothing, which would hide a usable
 	// bitmap behind an empty layer.
 	if !hasVisiblePixel(img) {
@@ -1494,24 +1499,55 @@ func parseDecimalColor(value string) (color.NRGBA, bool) {
 	return color.NRGBA{R: uint8(argb >> 16), G: uint8(argb >> 8), B: uint8(argb), A: uint8(argb >> 24)}, true
 }
 
+type vectorChild struct {
+	pathSVG string
+	clipSVG string
+	hasClip bool
+	nonZero bool
+	group   *vectorGroup
+}
+
+type vectorGroup struct {
+	openTag  string
+	children []vectorChild
+	hasClip  bool
+}
+
 type vectorSVGCollector struct {
-	body           strings.Builder
+	root           *vectorGroup
+	groups         []*vectorGroup
 	defs           strings.Builder
 	gradients      int
 	viewportWidth  string
 	viewportHeight string
-	depth          int
-	// nonZero is each path's fill rule; SVG's fill-rule is not read by oksvg.
-	nonZero []bool
-	clipped bool
-	// size is the rendered width and height. oksvg evaluates user-space
+	// pixelSize is the rendered width and height. oksvg evaluates user-space
 	// gradients in pixels, so transforms maps each open group's coordinates
 	// to pixels at that size.
-	size       float64
+	pixelSize  int
 	transforms []rasterx.Matrix2D
 	// archive resolves color references and gradient resources. It may be
 	// nil.
 	archive *apkArchive
+}
+
+func newVectorSVGCollector(archive *apkArchive, size int) *vectorSVGCollector {
+	root := &vectorGroup{}
+	return &vectorSVGCollector{
+		root:      root,
+		groups:    []*vectorGroup{root},
+		pixelSize: size,
+		archive:   archive,
+	}
+}
+
+func (c *vectorSVGCollector) currentGroup() *vectorGroup {
+	if len(c.groups) == 0 {
+		if c.root == nil {
+			c.root = &vectorGroup{}
+		}
+		c.groups = []*vectorGroup{c.root}
+	}
+	return c.groups[len(c.groups)-1]
 }
 
 func (c *vectorSVGCollector) EncodeToken(token xml.Token) error {
@@ -1522,23 +1558,28 @@ func (c *vectorSVGCollector) EncodeToken(token xml.Token) error {
 			c.viewportWidth = attribute(token, "viewportWidth")
 			c.viewportHeight = attribute(token, "viewportHeight")
 			if width, height := floatAttribute(token, "viewportWidth", 0), floatAttribute(token, "viewportHeight", 0); width > 0 && height > 0 {
-				c.transforms = []rasterx.Matrix2D{rasterx.Identity.Scale(c.size/width, c.size/height)}
+				c.transforms = []rasterx.Matrix2D{rasterx.Identity.Scale(float64(c.pixelSize)/width, float64(c.pixelSize)/height)}
 			}
 		case "group":
 			pivotX, pivotY := floatAttribute(token, "pivotX", 0), floatAttribute(token, "pivotY", 0)
 			translateX, translateY := floatAttribute(token, "translateX", 0)+pivotX, floatAttribute(token, "translateY", 0)+pivotY
 			rotation := floatAttribute(token, "rotation", 0)
 			scaleX, scaleY := floatAttribute(token, "scaleX", 1), floatAttribute(token, "scaleY", 1)
-			fmt.Fprintf(&c.body, `<g transform="translate(%g %g) rotate(%g) scale(%g %g) translate(%g %g)">`,
-				translateX, translateY, rotation, scaleX, scaleY, -pivotX, -pivotY)
-			c.depth++
+			group := &vectorGroup{
+				openTag: fmt.Sprintf(`<g transform="translate(%g %g) rotate(%g) scale(%g %g) translate(%g %g)">`,
+					translateX, translateY, rotation, scaleX, scaleY, -pivotX, -pivotY),
+			}
+			parent := c.currentGroup()
+			parent.children = append(parent.children, vectorChild{group: group})
+			c.groups = append(c.groups, group)
 			c.transforms = append(c.transforms, c.transform().
 				Translate(translateX, translateY).
 				Rotate(rotation*math.Pi/180).
 				Scale(scaleX, scaleY).
 				Translate(-pivotX, -pivotY))
 		case "path":
-			fmt.Fprintf(&c.body, `<path d="%s" %s`,
+			var pathSVG strings.Builder
+			fmt.Fprintf(&pathSVG, `<path d="%s" %s`,
 				svgAttribute(attribute(token, "pathData"), ""),
 				c.paint("fill", attribute(token, "fillColor"), floatAttribute(token, "fillAlpha", 1)))
 			if stroke := attribute(token, "strokeColor"); stroke != "" {
@@ -1547,20 +1588,35 @@ func (c *vectorSVGCollector) EncodeToken(token xml.Token) error {
 				// non-uniform scale uses the mean.
 				t := c.transform()
 				width := floatAttribute(token, "strokeWidth", 0) * math.Sqrt(math.Abs(t.A*t.D-t.B*t.C))
-				fmt.Fprintf(&c.body, ` %s stroke-width="%g" stroke-linecap="%s" stroke-linejoin="%s"`,
+				fmt.Fprintf(&pathSVG, ` %s stroke-width="%g" stroke-linecap="%s" stroke-linejoin="%s"`,
 					c.paint("stroke", stroke, floatAttribute(token, "strokeAlpha", 1)), width,
 					androidEnum(attribute(token, "strokeLineCap"), "butt", "round", "square"),
 					androidEnum(attribute(token, "strokeLineJoin"), "miter", "round", "bevel"))
 			}
-			c.body.WriteString("/>")
-			c.nonZero = append(c.nonZero, attribute(token, "fillType") != "1")
+			pathSVG.WriteString("/>")
+			parent := c.currentGroup()
+			parent.children = append(parent.children, vectorChild{
+				pathSVG: pathSVG.String(),
+				nonZero: attribute(token, "fillType") != "1",
+			})
 		case "clip-path":
-			c.clipped = true
+			var clipSVG string
+			if pathData := attribute(token, "pathData"); pathData != "" {
+				clipSVG = fmt.Sprintf(`<path d="%s" fill="#ffffff"/>`, svgAttribute(pathData, ""))
+			}
+			parent := c.currentGroup()
+			parent.children = append(parent.children, vectorChild{
+				clipSVG: clipSVG,
+				hasClip: true,
+				nonZero: attribute(token, "fillType") != "1",
+			})
+			for _, g := range c.groups {
+				g.hasClip = true
+			}
 		}
 	case xml.EndElement:
-		if token.Name.Local == "group" && c.depth > 0 {
-			c.body.WriteString("</g>")
-			c.depth--
+		if token.Name.Local == "group" && len(c.groups) > 1 {
+			c.groups = c.groups[:len(c.groups)-1]
 			if len(c.transforms) > 1 {
 				c.transforms = c.transforms[:len(c.transforms)-1]
 			}
@@ -1573,6 +1629,199 @@ func (c *vectorSVGCollector) Flush() error {
 	return nil
 }
 
+// render rasterizes the collected vector at c.pixelSize. Vectors without
+// clip-paths render in a single SVG pass; vectors with clip-paths render
+// group by group using rasterized alpha masks per Android VectorDrawable
+// semantics (a clip-path intersects the active clip for subsequent siblings
+// within its enclosing group).
+func (c *vectorSVGCollector) render() (*image.RGBA, error) {
+	if c.viewportWidth == "" || c.viewportHeight == "" {
+		return nil, errors.New("vector viewport is missing")
+	}
+	if c.root == nil {
+		return nil, errors.New("vector has no root")
+	}
+	if !c.root.hasClip {
+		var body strings.Builder
+		var nonZero []bool
+		writeGroupSVG(&body, &nonZero, c.root)
+		return c.rasterizeBody(body.String(), nonZero)
+	}
+	canvas := image.NewRGBA(image.Rect(0, 0, c.pixelSize, c.pixelSize))
+	if err := c.renderGroup(canvas, c.root, nil, nil); err != nil {
+		return nil, err
+	}
+	return canvas, nil
+}
+
+func (c *vectorSVGCollector) renderGroup(canvas *image.RGBA, group *vectorGroup, parentMask []uint8, ancestorOpenTags []string) error {
+	openTags := ancestorOpenTags
+	if group.openTag != "" {
+		openTags = append(slices.Clone(ancestorOpenTags), group.openTag)
+	}
+	if !group.hasClip {
+		var body strings.Builder
+		var nonZero []bool
+		writeGroupChildrenSVG(&body, &nonZero, group)
+		if body.Len() == 0 {
+			return nil
+		}
+		layer, err := c.rasterizeWrapped(openTags, body.String(), nonZero)
+		if err != nil {
+			return err
+		}
+		applyAlphaMask(layer, parentMask)
+		draw.Draw(canvas, canvas.Bounds(), layer, image.Point{}, draw.Over)
+		return nil
+	}
+
+	mask := parentMask
+	var batch strings.Builder
+	var batchNonZero []bool
+	flush := func() error {
+		if batch.Len() == 0 {
+			return nil
+		}
+		layer, err := c.rasterizeWrapped(openTags, batch.String(), batchNonZero)
+		if err != nil {
+			return err
+		}
+		applyAlphaMask(layer, mask)
+		draw.Draw(canvas, canvas.Bounds(), layer, image.Point{}, draw.Over)
+		batch.Reset()
+		batchNonZero = batchNonZero[:0]
+		return nil
+	}
+
+	for _, child := range group.children {
+		switch {
+		case child.pathSVG != "":
+			batch.WriteString(child.pathSVG)
+			batchNonZero = append(batchNonZero, child.nonZero)
+		case child.group != nil && !child.group.hasClip:
+			writeGroupSVG(&batch, &batchNonZero, child.group)
+		case child.group != nil:
+			if err := flush(); err != nil {
+				return err
+			}
+			if err := c.renderGroup(canvas, child.group, mask, openTags); err != nil {
+				return err
+			}
+		case child.hasClip:
+			if err := flush(); err != nil {
+				return err
+			}
+			if child.clipSVG == "" {
+				mask = make([]uint8, c.pixelSize*c.pixelSize)
+				continue
+			}
+			clipImg, err := c.rasterizeWrapped(openTags, child.clipSVG, []bool{child.nonZero})
+			if err != nil {
+				return err
+			}
+			mask = intersectAlphaMask(mask, clipImg)
+		}
+	}
+	return flush()
+}
+
+func writeGroupSVG(dst *strings.Builder, nonZero *[]bool, group *vectorGroup) {
+	if group.openTag != "" {
+		dst.WriteString(group.openTag)
+	}
+	writeGroupChildrenSVG(dst, nonZero, group)
+	if group.openTag != "" {
+		dst.WriteString("</g>")
+	}
+}
+
+func writeGroupChildrenSVG(dst *strings.Builder, nonZero *[]bool, group *vectorGroup) {
+	for _, child := range group.children {
+		if child.pathSVG != "" {
+			dst.WriteString(child.pathSVG)
+			*nonZero = append(*nonZero, child.nonZero)
+		} else if child.group != nil {
+			writeGroupSVG(dst, nonZero, child.group)
+		}
+	}
+}
+
+func (c *vectorSVGCollector) rasterizeWrapped(openTags []string, body string, nonZero []bool) (*image.RGBA, error) {
+	if len(openTags) == 0 {
+		return c.rasterizeBody(body, nonZero)
+	}
+	var wrapped strings.Builder
+	for _, tag := range openTags {
+		wrapped.WriteString(tag)
+	}
+	wrapped.WriteString(body)
+	for range openTags {
+		wrapped.WriteString("</g>")
+	}
+	return c.rasterizeBody(wrapped.String(), nonZero)
+}
+
+func (c *vectorSVGCollector) rasterizeBody(body string, nonZero []bool) (*image.RGBA, error) {
+	svg := fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %s %s"><defs>%s</defs>%s</svg>`,
+		svgAttribute(c.viewportWidth, ""),
+		svgAttribute(c.viewportHeight, ""),
+		c.defs.String(),
+		body)
+	icon, err := oksvg.ReadIconStream(strings.NewReader(svg))
+	if err != nil {
+		return nil, fmt.Errorf("read vector SVG: %w", err)
+	}
+	if len(icon.SVGPaths) == len(nonZero) {
+		for i := range icon.SVGPaths {
+			icon.SVGPaths[i].UseNonZeroWinding = nonZero[i]
+		}
+	}
+	return rasterizeAt(icon, c.pixelSize), nil
+}
+
+// intersectAlphaMask returns a new mask equal to prev intersected with clip's
+// alpha channel. It never mutates prev.
+func intersectAlphaMask(prev []uint8, clip *image.RGBA) []uint8 {
+	n := len(clip.Pix) / 4
+	next := make([]uint8, n)
+	if prev == nil {
+		for i := range n {
+			next[i] = clip.Pix[i*4+3]
+		}
+		return next
+	}
+	for i := range n {
+		next[i] = uint8((uint16(prev[i])*uint16(clip.Pix[i*4+3]) + 127) / 255)
+	}
+	return next
+}
+
+// applyAlphaMask scales premultiplied RGBA pixels in img by mask.
+func applyAlphaMask(img *image.RGBA, mask []uint8) {
+	if mask == nil {
+		return
+	}
+	pix := img.Pix
+	for i, m := range mask {
+		off := i * 4
+		if m == 255 {
+			continue
+		}
+		if m == 0 {
+			pix[off] = 0
+			pix[off+1] = 0
+			pix[off+2] = 0
+			pix[off+3] = 0
+			continue
+		}
+		mm := uint16(m)
+		pix[off] = uint8((uint16(pix[off])*mm + 127) / 255)
+		pix[off+1] = uint8((uint16(pix[off+1])*mm + 127) / 255)
+		pix[off+2] = uint8((uint16(pix[off+2])*mm + 127) / 255)
+		pix[off+3] = uint8((uint16(pix[off+3])*mm + 127) / 255)
+	}
+}
+
 // androidEnum names an enum attribute apkparser printed as its index. A
 // missing or unknown index is the first name, Android's default.
 func androidEnum(value string, names ...string) string {
@@ -1581,17 +1830,6 @@ func androidEnum(value string, names ...string) string {
 		return names[0]
 	}
 	return names[i]
-}
-
-func (c *vectorSVGCollector) svg() (string, error) {
-	if c.viewportWidth == "" || c.viewportHeight == "" {
-		return "", errors.New("vector viewport is missing")
-	}
-	return fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %s %s"><defs>%s</defs>%s</svg>`,
-		svgAttribute(c.viewportWidth, ""),
-		svgAttribute(c.viewportHeight, ""),
-		c.defs.String(),
-		c.body.String()), nil
 }
 
 func svgAttribute(value, fallback string) string {
@@ -1833,23 +2071,6 @@ func (a *apkArchive) extractIconManually() ([]byte, error) {
 				bestIcon = f
 				bestSize = f.UncompressedSize64
 			}
-		}
-	}
-
-	if bestIcon != nil {
-		return a.readIcon(bestIcon)
-	}
-
-	// Last resort: look for any reasonably sized PNG in res/ that might be an icon
-	// (larger than 1KB, suggesting it's not a tiny UI element)
-	for _, f := range a.files {
-		if strings.HasPrefix(f.Name, "res/") &&
-			(strings.HasSuffix(f.Name, ".png") || strings.HasSuffix(f.Name, ".webp")) &&
-			!strings.HasSuffix(f.Name, ".9.png") &&
-			f.UncompressedSize64 > 1024 &&
-			f.UncompressedSize64 > bestSize {
-			bestIcon = f
-			bestSize = f.UncompressedSize64
 		}
 	}
 
