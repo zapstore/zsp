@@ -118,12 +118,22 @@ func TestSameAppMetadata(t *testing.T) {
 	otherTag.Tags[0] = nostr.Tag{"d", "com.other.app"}
 	extraTag := *base
 	extraTag.Tags = append(append(nostr.Tags{}, base.Tags...), nostr.Tag{"license", "MIT"})
+	reorderedImages := BuildAppMetadataEvent(&AppMetadata{
+		PackageID:   "com.example.app",
+		Name:        "Example App",
+		Description: "A test application",
+		Summary:     "Test app",
+		IconURL:     "https://cdn.example.com/icon.png",
+		ImageURLs:   []string{"https://cdn.example.com/b.png", "https://cdn.example.com/a.png"},
+		Platforms:   []string{"android-arm64-v8a"},
+	}, "aa")
 	for name, event := range map[string]*nostr.Event{
-		"kind":    &otherKind,
-		"pubkey":  &otherPubkey,
-		"content": &otherContent,
-		"tag":     &otherTag,
-		"extra":   &extraTag,
+		"kind":             &otherKind,
+		"pubkey":           &otherPubkey,
+		"content":          &otherContent,
+		"tag":              &otherTag,
+		"extra":            &extraTag,
+		"reordered-images": reorderedImages,
 	} {
 		if SameAppMetadata(base, event) {
 			t.Fatalf("%s change must not compare equal", name)
@@ -380,7 +390,7 @@ func TestEventCollectionTagsAreCanonical(t *testing.T) {
 	if got, want := filterExactTag(app.Tags, "t"), (nostr.Tags{{"t", "a"}, {"t", "z"}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("app tags = %v, want %v", got, want)
 	}
-	if got, want := filterExactTag(app.Tags, "image"), (nostr.Tags{{"image", "https://example.com/a.png"}, {"image", "https://example.com/b.png"}}); !reflect.DeepEqual(got, want) {
+	if got, want := filterExactTag(app.Tags, "image"), (nostr.Tags{{"image", "https://example.com/b.png"}, {"image", "https://example.com/a.png"}}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("images = %v, want %v", got, want)
 	}
 	asset := BuildSoftwareAssetEvent(&AssetMetadata{

@@ -94,7 +94,7 @@ func BuildAppMetadataEvent(meta *AppMetadata, pubkey string) *nostr.Event {
 	if meta.IconURL != "" {
 		tags = append(tags, nostr.Tag{"icon", meta.IconURL})
 	}
-	for _, url := range canonicalStrings(meta.ImageURLs) {
+	for _, url := range uniqueStrings(meta.ImageURLs) {
 		tags = append(tags, nostr.Tag{"image", url})
 	}
 	for _, tag := range canonicalStrings(meta.Tags) {
@@ -129,7 +129,8 @@ func BuildAppMetadataEvent(meta *AppMetadata, pubkey string) *nostr.Event {
 }
 
 // SameAppMetadata reports whether two application events have the same body.
-// created_at, id, and sig are ignored. Tag order is ignored.
+// created_at, id, and sig are ignored. Tag order is ignored except for image
+// tags, whose relative order is significant.
 func SameAppMetadata(a, b *nostr.Event) bool {
 	if a == nil || b == nil {
 		return a == b
@@ -137,17 +138,35 @@ func SameAppMetadata(a, b *nostr.Event) bool {
 	if a.Kind != b.Kind || a.PubKey != b.PubKey || a.Content != b.Content {
 		return false
 	}
-	return equalTags(a.Tags, b.Tags)
+	return equalAppTags(a.Tags, b.Tags)
 }
 
-func equalTags(a, b nostr.Tags) bool {
-	left := sortedTags(a)
-	right := sortedTags(b)
-	if len(left) != len(right) {
+func equalAppTags(a, b nostr.Tags) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	for index := range left {
-		if !slices.Equal(left[index], right[index]) {
+	leftImages, leftOther := partitionAppTags(a)
+	rightImages, rightOther := partitionAppTags(b)
+	return equalTagSlices(leftImages, rightImages) && equalTagSlices(sortedTags(leftOther), sortedTags(rightOther))
+}
+
+func partitionAppTags(tags nostr.Tags) (images, other nostr.Tags) {
+	for _, tag := range tags {
+		if len(tag) > 0 && tag[0] == "image" {
+			images = append(images, tag)
+		} else {
+			other = append(other, tag)
+		}
+	}
+	return images, other
+}
+
+func equalTagSlices(a, b nostr.Tags) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if !slices.Equal(a[index], b[index]) {
 			return false
 		}
 	}
@@ -392,6 +411,22 @@ func canonicalStrings(values []string) []string {
 	result := append([]string(nil), values...)
 	sort.Strings(result)
 	return compactStrings(result)
+}
+
+func uniqueStrings(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	return result
 }
 
 // BuildEventSetParams contains parameters for building an event set.
