@@ -334,7 +334,7 @@ func apkCandidates(candidates []*zsp.APK) []apkCandidate {
 	return result
 }
 
-func writePublishError(opts *cli.Options, err error, candidates []*zsp.APK, partial ...*zsp.PublishResult) int {
+func buildPublishErrorBody(opts *cli.Options, err error, candidates []*zsp.APK) cliErrorBody {
 	code := publishErrorCode(err)
 	retryable := false
 	var operationError zsp.Error
@@ -356,7 +356,16 @@ func writePublishError(opts *cli.Options, err error, candidates []*zsp.APK, part
 		body.NextStep = &cliNextStep{Command: command + " --apk-hash <hash>", Reason: "Select one verified APK by its hash."}
 	case "no_new_apk":
 		body.NextStep = &cliNextStep{Command: "zsp publish --overwrite-release", Reason: "Download the source again even though it looks unchanged."}
+	case "release_already_published":
+		body.NextStep = &cliNextStep{Command: "zsp publish --overwrite-release", Reason: "Replace this version code, for example after updating zapstore.yaml."}
 	}
+	return body
+}
+
+func writePublishError(opts *cli.Options, err error, candidates []*zsp.APK, partial ...*zsp.PublishResult) int {
+	body := buildPublishErrorBody(opts, err, candidates)
+	code := body.Code
+	command := "zsp " + string(opts.Command)
 	var result *publishResultBody
 	if len(partial) > 0 && partial[0] != nil {
 		result = &publishResultBody{Status: partial[0].Status, ID: partial[0].ID}
@@ -373,7 +382,7 @@ func writePublishError(opts *cli.Options, err error, candidates []*zsp.APK, part
 				fmt.Fprintln(os.Stderr, ui.StatusLine("info", candidate.Filename+" "+candidate.Hash))
 			}
 			fmt.Fprintln(os.Stderr, ui.StatusLine("info", ui.RenderCommand(command+" --apk-hash <hash>")))
-		} else if code == "no_new_apk" {
+		} else if code == "no_new_apk" || code == "release_already_published" {
 			fmt.Fprintln(os.Stderr, ui.StatusLine("info", ui.RenderCommand("zsp publish --overwrite-release")))
 		}
 	}

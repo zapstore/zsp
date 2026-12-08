@@ -149,3 +149,13 @@ func TestLoadPublicConfigCheckAcceptsAPK(t *testing.T) {
 		t.Fatalf("missing APK error = %v, want ErrInvalidConfig", err)
 	}
 }
+
+func TestBuildPublishErrorBodySuggestsOverwriteRelease(t *testing.T) {
+	opts := &cli.Options{Command: cli.CommandPublish}
+	for _, err := range []error{zsp.ErrNoNewAPK, zsp.ErrAlreadyPublished} {
+		body := buildPublishErrorBody(opts, err, nil)
+		if body.NextStep == nil || body.NextStep.Command != "zsp publish --overwrite-release" {
+			t.Fatalf("NextStep for %v = %#v, want zsp publish --overwrite-release", err, body.NextStep)
+		}
+	}
+}
