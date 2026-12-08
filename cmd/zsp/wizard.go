@@ -1009,10 +1009,14 @@ func wizardNextReleases(ctx context.Context, state *wizardIdentityState, appName
 		}
 		if choice != wizardChoiceCICD {
 			wizardHandoff(appName, wroteYAML, hadYAML, zapstore)
+			wizardOutboxTip(ctx, state)
 			return 0
 		}
 		code, back := wizardDelegation(ctx, state, appName)
 		if !back {
+			if code == 0 {
+				wizardOutboxTip(ctx, state)
+			}
 			return code
 		}
 	}
@@ -1141,6 +1145,21 @@ func wizardHandoffNotes(appName string, wroteYAML, hadYAML, zapstore bool) (stri
 func wizardHandoff(appName string, wroteYAML, hadYAML, zapstore bool) {
 	title, notes := wizardHandoffNotes(appName, wroteYAML, hadYAML, zapstore)
 	ui.WritePanel(os.Stdout, "success", title, nil, notes)
+}
+
+func wizardOutboxTip(ctx context.Context, state *wizardIdentityState) {
+	pubkey := ""
+	if state != nil {
+		pubkey = state.owner
+		if pubkey == "" && state.signer != nil {
+			pubkey = state.signer.PublicKey()
+		}
+	}
+	configuredRelays := relaysFromEnv()
+	outbox := fetchCLIOutbox(ctx, pubkey, configuredRelays)
+	if note := outboxAwarenessNote(outbox, configuredRelays, blossomFromEnv()); note != "" {
+		ui.PrintInfo(note)
+	}
 }
 
 func saveSignWith(value string) error {

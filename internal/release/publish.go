@@ -381,6 +381,19 @@ func Publish(ctx context.Context, config PublishConfig, candidate *APK, options 
 			result.Status = "pending"
 		}
 	}
+	mirrorWarnings := mirrorToOutbox(ctx, outboxMirrorInput{
+		pubkey:         signer.PublicKey(),
+		primaryBlossom: blossomURL,
+		primaryRelays:  relayURLs,
+		blobs:          media.blobs,
+		apkPath:        path,
+		verified:       verified,
+		events:         events,
+		proofEvent:     proofEvent,
+		signer:         signer,
+		options:        options,
+	})
+	result.Warnings = append(result.Warnings, mirrorWarnings...)
 	published = true
 	return result, nil
 }

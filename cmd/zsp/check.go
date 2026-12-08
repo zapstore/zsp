@@ -11,6 +11,7 @@ import (
 
 	"github.com/zapstore/zsp/v2"
 	"github.com/zapstore/zsp/v2/internal/cli"
+	nostrpkg "github.com/zapstore/zsp/v2/internal/nostr"
 	"github.com/zapstore/zsp/v2/internal/ui"
 	"golang.org/x/term"
 )
@@ -57,7 +58,14 @@ func checkCommand(ctx context.Context, opts *cli.Options) int {
 	if opts.Global.JSON {
 		writeCheckJSON(selected, status, step, warnings)
 	} else {
-		writeCheckText(selected, status, step, warnings)
+		pubkey := status.Signer
+		if pubkey == "" && status.Proof != nil {
+			pubkey = status.Proof.Owner
+		}
+		configuredRelays := relaysFromEnv()
+		outbox := fetchCLIOutbox(ctx, pubkey, configuredRelays)
+		note := outboxAwarenessNote(outbox, configuredRelays, blossomFromEnv())
+		writeCheckText(selected, status, step, warnings, outbox, note)
 	}
 	return 0
 }
@@ -165,7 +173,7 @@ func writeCheckJSON(apk *zsp.APK, status *zsp.CheckResult, step *cliNextStep, wa
 	_ = json.NewEncoder(os.Stdout).Encode(newCheckDocument(apk, status, step, warnings))
 }
 
-func writeCheckText(apk *zsp.APK, status *zsp.CheckResult, step *cliNextStep, warnings []string) {
+func writeCheckText(apk *zsp.APK, status *zsp.CheckResult, step *cliNextStep, warnings []string, outbox nostrpkg.Outbox, outboxNote string) {
 	name := apk.Name
 	if name == "" {
 		name = apk.AppID
@@ -201,6 +209,12 @@ func writeCheckText(apk *zsp.APK, status *zsp.CheckResult, step *cliNextStep, wa
 		}
 		details = append(details, ui.KeyValue{Key: "SIGN_WITH", Value: signer})
 	}
+	if len(outbox.WriteRelays) > 0 {
+		details = append(details, ui.KeyValue{Key: "Outbox relays", Value: strings.Join(outbox.WriteRelays, ", ")})
+	}
+	if len(outbox.BlossomServers) > 0 {
+		details = append(details, ui.KeyValue{Key: "Blossom servers", Value: strings.Join(outbox.BlossomServers, ", ")})
+	}
 	var notes []string
 	if step == nil {
 		notes = []string{fmt.Sprintf("Nothing to publish: version code %d is not newer than the published %d.", apk.VersionCode, status.PublishedVersionCode)}
@@ -208,6 +222,9 @@ func writeCheckText(apk *zsp.APK, status *zsp.CheckResult, step *cliNextStep, wa
 		notes = []string{step.Reason, ui.RenderCommand(step.Command)}
 	}
 	ui.WritePanel(os.Stdout, "info", name, details, notes)
+	if outboxNote != "" {
+		fmt.Fprintln(os.Stdout, ui.StatusLine("info", outboxNote))
+	}
 	for _, warning := range warnings {
 		ui.WritePanel(os.Stderr, "warning", "Check warning", nil, []string{warning})
 	}
