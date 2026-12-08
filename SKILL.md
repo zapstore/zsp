@@ -2,8 +2,10 @@
 name: zapstore-publish
 description: >-
   Builds a release APK, signs it with hotbox, and publishes it with zsp.
-  Use only when the user asks to build, sign, or publish an APK, or to run
-  zsp publish. Do not use it to bump a version or edit a changelog.
+  Also edits zapstore.yaml when the user asks to change the listing.
+  Use only when the user asks to build, sign, or publish an APK, to run
+  zsp publish, or to change zapstore.yaml. Do not use it to bump a version
+  or edit a changelog.
 ---
 
 # Publish
@@ -15,6 +17,8 @@ Do not discover how to do this.
 Do not search the repo, old chats, help text, or this skill's directory. Do not run `--help`. Do not check that `gradlew` or `hotbox` exists. Do not read `.env` or list its keys. Do not look up signing, keystores, or `apksigner`. Do not fetch tool schemas. Do not hardcode a path to `hotbox`.
 
 `zsp check` takes a signed APK. `zsp publish` reads `zapstore.yaml`. Do not pass an APK to `zsp publish`. Do not publish a debug APK.
+
+When they asked only to change or improve `zapstore.yaml`, edit that file, say what changed, and stop. Do not build, sign, or publish. Read the reference at the bottom. Keep existing keys, including `metadata_sources` when it is set, even as `[]`. When they named specific fields, change only those.
 
 From the project directory, run this and continue:
 
@@ -48,7 +52,7 @@ When it is missing and `repository` is set, tell them to attach this APK to the 
 
 When the result has `"status": "pending"`, zsp is done. The relay accepted the events and will run its own checks. Use the pending reply and finish. Do not wait, publish again, or query the relay unless they ask to check. `"status": "published"` and `error.code` `release_already_published` use the published reply. `error.code` `publish_rejected` uses the refused reply with `error.detail`.
 
-Leave the rest of `zapstore.yaml` when it already has `repository`, `release_source`, and `release_notes`. Do not read the yaml reference below in that case.
+Leave the listing fields when they did not ask to change them. When `repository`, `release_source`, and `release_notes` are already set and they did not ask to change the listing, do not read the yaml reference below.
 
 `SIGN_WITH` must already be set. An npub cannot publish. When `HOTBOX_SOCKET` and `HOTBOX_PIN` are set, this run creates or renews the C1 proof. A `version_code` not greater than the published one will not publish unless they asked for `--overwrite-release`. If several APKs verify, add `--apk-hash <hash>` from `error.context.candidates`. When `error.next_step.requires_human` is true, tell them to run `zsp` themselves and stop. When there is nothing newer to publish, say so and stop.
 
@@ -98,7 +102,11 @@ When a build or a check is the last command and there is nothing else to report,
 
 Read this section only when `zapstore.yaml` is missing or the user asked to change it.
 
-Canonical file in the project directory. Relative paths resolve from the file's directory. Explicit values win over gathered metadata. Do not write `changelog`, `pubkey`, or `communities`; they have no effect.
+Canonical file in the project directory. Relative paths resolve from the file's directory. Explicit values win over gathered metadata. `name` and `icon` come from the APK when omitted. For every other field, the first `metadata_sources` entry with a value wins.
+
+Any key not listed below is an error. Do not write `changelog`, `pubkey`, `communities`, `identifier`, `version`, `assets`, `executables`, `release_repository`, `homepage`, `remote_metadata`, `fetch_metadata`, or `blossom_server`.
+
+`icon` and each `images` entry is a local path or an HTTPS URL. `images` stay in the order written. That order is the order on the listing. Do not sort them. A local `icon`, image, or `release_notes` file must be a regular file inside the `zapstore.yaml` directory. No symlink, and no path outside it.
 
 `repository` or `release_source` is required. A local build sets `release_source` to the APK path `zsp check` verified. `repository` is the source forge URL, or a NIP-34 naddr.
 
@@ -138,7 +146,7 @@ metadata_sources: [fastlane, github]
 
 `release_notes` is a local path or URL. A Keep a Changelog file contributes only this release's section.
 
-`metadata_sources`: omit for the default, `[]` to fetch none, or a list of `fastlane`, `github`, `gitlab`, `gitea`, `fdroid`, `playstore`. GitHub and GitLab try Fastlane, then native repository metadata. Gitea tries Fastlane only. F-Droid and Play Store are opt-in.
+`metadata_sources`: omit for the default, `[]` to fetch none, or a list of `fastlane`, `github`, `gitlab`, `gitea`, `fdroid`, `playstore`. In that list, the first source with a value wins. GitHub and GitLab try Fastlane, then native repository metadata. Gitea tries Fastlane only. F-Droid and Play Store are opt-in.
 
 A `release_source` string is a forge URL, an F-Droid package URL, a direct APK URL, or a local APK path or glob.
 
