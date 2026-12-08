@@ -148,10 +148,29 @@ func TestWizardVerifyRepositoryKeepsReachable(t *testing.T) {
 	}
 	t.Setenv("PATH", dir)
 	for _, repository := range []string{"", "https://github.com/owner/app"} {
-		keep, err := wizardVerifyRepository(t.Context(), repository)
+		run := wizardRun{config: zsp.Config{Fetch: zsp.FetchConfig{Repository: repository}}}
+		keep, err := wizardVerifyRepository(t.Context(), &run)
 		if err != nil || !keep {
 			t.Errorf("wizardVerifyRepository(%q) = %v, %v", repository, keep, err)
 		}
+	}
+}
+
+func TestWizardRepositoryDetailsIncludesProbeCommand(t *testing.T) {
+	details := wizardRepositoryDetails("https://example.com/app", zsp.GitRemote{URL: "https://example.com/app"})
+	if len(details) != 2 || details[1].Key != "Probe" || details[1].Value != "git ls-remote --heads --tags -- https://example.com/app" {
+		t.Fatalf("wizardRepositoryDetails() = %#v", details)
+	}
+	noRemote := wizardRepositoryDetails("https://gitworkshop.dev/owner/repo", zsp.GitRemote{})
+	if len(noRemote) != 1 || noRemote[0].Key != "Repository" {
+		t.Fatalf("wizardRepositoryDetails(no remote) = %#v", noRemote)
+	}
+}
+
+func TestWizardConfigFromSourceRejectsViewerVanityURL(t *testing.T) {
+	_, err := wizardConfigFromSource("https://gitworkshop.dev/owner/repo")
+	if err == nil || !strings.Contains(err.Error(), "naddr1") {
+		t.Fatalf("wizardConfigFromSource(viewer) error = %v, want naddr1 guidance", err)
 	}
 }
 

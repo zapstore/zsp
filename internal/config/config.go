@@ -415,6 +415,9 @@ func ParseNostrRepository(value string) (naddr string, pointer *NIP34RepoPointer
 	}
 	npub, has := findBech32(value, "npub1")
 	if !has {
+		if host, viewer := nostrViewerHost(value); viewer {
+			return "", nil, true, fmt.Errorf("%s is a NIP-34 viewer, not a git remote: use the repository's naddr1... or nostr://<npub>/<repo> coordinates", host)
+		}
 		return "", nil, false, nil
 	}
 	pointer, err = pointerFromPath(npub, value)
@@ -466,6 +469,22 @@ func lastSegment(path string) string {
 		return path[index+1:]
 	}
 	return path
+}
+
+// nostrViewerHost reports whether value is an HTTP(S) URL on a known NIP-34
+// web viewer. Such URLs only identify a repository when they carry an naddr or
+// npub; vanity paths (e.g. gitworkshop.dev/<owner>/<repo>) are not git remotes.
+func nostrViewerHost(value string) (string, bool) {
+	parsed, err := url.Parse(value)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", false
+	}
+	host := strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+	switch host {
+	case "gitworkshop.dev", "git.iris.to", "gitcitadel.eu", "nostrhub.io", "njump.me":
+		return host, true
+	}
+	return "", false
 }
 
 // decodeNpub returns the hex public key of an npub.

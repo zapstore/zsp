@@ -64,17 +64,23 @@ func TestParseReadsNIP34PointerFromAnyForm(t *testing.T) {
 }
 
 // TestParseRejectsPointerWithoutRepository confirms an npub that names no
-// repository says what is missing. A viewer's own short link, which only that
-// viewer can resolve, is not a pointer at all.
+// repository says what is missing, and a known NIP-34 viewer URL without an
+// naddr or npub is rejected rather than treated as a git remote.
 func TestParseRejectsPointerWithoutRepository(t *testing.T) {
 	const npub = "npub1w4uswmv6lu9yel005l3qgheysmr7tk9uvwluddznju3nuxalevvs2d0jr5"
 	_, err := Parse("https://gitworkshop.dev/" + npub)
 	if !errors.Is(err, ErrNotRepository) || !strings.Contains(err.Error(), "identifier") {
 		t.Errorf("Parse() error = %v, want the missing identifier named", err)
 	}
-	got, err := Parse("https://gitworkshop.dev/r/xm-arcade")
-	if err != nil || got.Nostr {
-		t.Errorf("Parse() = %+v, %v, want a plain URL", got, err)
+	for _, value := range []string{
+		"https://gitworkshop.dev/owner/repo",
+		"https://gitworkshop.dev/r/xm-arcade",
+		"https://git.iris.to/#/owner/repo",
+	} {
+		_, err := Parse(value)
+		if !errors.Is(err, ErrNotRepository) || !strings.Contains(err.Error(), "naddr1") {
+			t.Errorf("Parse(%q) error = %v, want ErrNotRepository naming naddr1", value, err)
+		}
 	}
 }
 

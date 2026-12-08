@@ -121,6 +121,14 @@ repository: https://gitworkshop.dev/npub1w4uswmv6lu9yel005l3qgheysmr7tk9uvwluddz
 			},
 		},
 		{
+			name: "nip-34 viewer vanity URL is rejected",
+			yaml: `
+release_source: ./app.apk
+repository: https://gitworkshop.dev/owner/repo
+`,
+			wantErr: true,
+		},
+		{
 			name: "minimal local",
 			yaml: `release_source: ./build/app.apk`,
 			check: func(c *Config) bool {

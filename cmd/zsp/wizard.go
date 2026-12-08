@@ -86,7 +86,7 @@ func runWizard(ctx context.Context) int {
 		if err != nil {
 			return wizardError("App discovery stopped", err)
 		}
-		keep, err := wizardVerifyRepository(ctx, run.config.Fetch.Repository)
+		keep, err := wizardVerifyRepository(ctx, &run)
 		if err != nil {
 			return wizardError("App discovery stopped", err)
 		}
@@ -334,45 +334,88 @@ func parseWizardRepoConfig(data []byte, repository string) (zsp.Config, bool) {
 }
 
 // wizardVerifyRepository asks git whether the repository about to be written
-// is there. An app whose repository cannot be read is listed as closed
-// source, so an unreachable one is kept only when the developer says it is
-// right. The answer is whether to keep it; false re-asks for the source.
-func wizardVerifyRepository(ctx context.Context, repository string) (bool, error) {
-	if repository == "" {
-		return true, nil
+// is there. When the probe fails, it shows the exact probe command and asks
+// for a git-cloneable repository URL or NIP-34 coordinates instead of
+// silently keeping an unreadable address.
+func wizardVerifyRepository(ctx context.Context, run *wizardRun) (bool, error) {
+	for run.config.Fetch.Repository != "" {
+		repository := run.config.Fetch.Repository
+		remote, err := wizardProbeRepository(ctx, repository)
+		switch {
+		case err == nil:
+			if remote.Repository != "" && remote.Repository != repository {
+				run.config.Fetch.Repository = remote.Repository
+				run.sourceChanged = true
+			}
+			return true, nil
+		case isWizardCancel(err) || ctx.Err() != nil:
+			return false, ctx.Err()
+		}
+		ui.WritePanel(os.Stderr, "warning", wizardRepositoryWarning(err),
+			wizardRepositoryDetails(repository, remote),
+			[]string{sanitize.ErrMessage(err), "An app whose repository Zapstore can't read is listed as closed source"})
+		if errors.Is(err, zsp.ErrGitMissing) {
+			keep, confirmErr := ui.ConfirmBack(ctx, "Keep this repository?",
+				"No returns to the source, so you can correct it.", false)
+			if errors.Is(confirmErr, ui.ErrBack) {
+				return false, nil
+			}
+			return keep, confirmErr
+		}
+		prompt := "Enter a git-cloneable HTTPS URL, or NIP-34 coordinates (naddr1... or nostr://<npub>/<repo>). Esc goes back."
+		if run.config.Fetch.ReleaseSource != nil {
+			prompt = "Enter a git-cloneable HTTPS URL, or NIP-34 coordinates (naddr1... or nostr://<npub>/<repo>). Leave blank to omit, or Esc to go back."
+		}
+		entered, promptErr := ui.PromptFieldBack(ctx, "Git repository URL or NIP-34 coordinates", prompt, false, false)
+		if errors.Is(promptErr, ui.ErrBack) {
+			return false, nil
+		}
+		if promptErr != nil {
+			return false, promptErr
+		}
+		next := strings.TrimSpace(entered)
+		if next == "" {
+			if run.config.Fetch.ReleaseSource != nil {
+				run.config.Fetch.Repository = ""
+				run.sourceChanged = true
+				return true, nil
+			}
+			return false, nil
+		}
+		if run.config.Fetch.ReleaseSource == nil {
+			if nextRemote, parseErr := zsp.ParseGitRemote(next); parseErr == nil && nextRemote.Nostr {
+				ui.PrintInfo("A NIP-34 repository has no APK releases: press Esc to enter the APK source, then set repository to " + nextRemote.Repository)
+				continue
+			}
+		}
+		run.config.Fetch.Repository = next
+		run.sourceChanged = true
 	}
-	err := wizardProbeRepository(ctx, repository)
-	switch {
-	case err == nil:
-		return true, nil
-	case isWizardCancel(err) || ctx.Err() != nil:
-		return false, ctx.Err()
+	return true, nil
+}
+
+func wizardRepositoryDetails(repository string, remote zsp.GitRemote) []ui.KeyValue {
+	details := []ui.KeyValue{{Key: "Repository", Value: repository}}
+	if remote.URL != "" {
+		details = append(details, ui.KeyValue{Key: "Probe", Value: "git ls-remote --heads --tags -- " + remote.URL})
 	}
-	ui.WritePanel(os.Stderr, "warning", wizardRepositoryWarning(err),
-		[]ui.KeyValue{{Key: "Repository", Value: repository}},
-		[]string{sanitize.ErrMessage(err), "An app whose repository Zapstore can't read is listed as closed source"})
-	keep, err := ui.ConfirmBack(ctx, "Keep this repository?",
-		"No returns to the source, so you can correct it.", false)
-	if errors.Is(err, ui.ErrBack) {
-		return false, nil
-	}
-	return keep, err
+	return details
 }
 
 // wizardProbeRepository lists the repository's refs under the time limit its
 // kind allows: a NIP-34 repository is asked of relays and takes longer than a
 // forge.
-func wizardProbeRepository(ctx context.Context, repository string) error {
+func wizardProbeRepository(ctx context.Context, repository string) (zsp.GitRemote, error) {
 	remote, err := zsp.ParseGitRemote(repository)
 	if err != nil {
-		return err
+		return zsp.GitRemote{}, err
 	}
 	probe, cancel := context.WithTimeout(ctx, remote.Timeout())
 	defer cancel()
-	spinner := ui.NewSpinner("Checking the repository " + repository + "...")
+	spinner := ui.NewSpinner("Checking " + remote.URL + "...")
 	spinner.Start()
 	defer spinner.Stop()
-	return remote.Reachable(probe)
+	return remote, remote.Reachable(probe)
 }
 
 // wizardRepositoryWarning says what happened, which decides what the
@@ -413,8 +456,11 @@ func wizardConfigFromSource(answer string) (zsp.FetchConfig, error) {
 	}
 	// A NIP-34 repository holds code, not releases, so it cannot answer this
 	// question. It belongs in zapstore.yaml beside a release source.
-	if remote, err := zsp.ParseGitRemote(answer); err == nil && remote.Nostr {
-		return zsp.FetchConfig{}, fmt.Errorf("a NIP-34 repository has no APK releases: give the APK file or its release URL, and keep %s as the repository in zapstore.yaml", remote.Repository)
+	if naddr, _, nostrRepo, err := config.ParseNostrRepository(answer); nostrRepo {
+		if err != nil {
+			return zsp.FetchConfig{}, fmt.Errorf("%w; give the APK file or its release URL here", err)
+		}
+		return zsp.FetchConfig{}, fmt.Errorf("a NIP-34 repository has no APK releases: give the APK file or its release URL, and keep %s as the repository in zapstore.yaml", naddr)
 	}
 	value, err := validateSuggestionSource(answer)
 	if err != nil {

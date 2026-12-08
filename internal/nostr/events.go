@@ -482,14 +482,18 @@ func BuildEventSet(params BuildEventSetParams) *EventSet {
 	}
 	// Convert architectures to platform identifiers
 	platforms := platformsFromAPKInfo(apkInfo)
-	// Build NIP-34 repository pointer if available
+	// Build NIP-34 repository pointer if available. Per NIP-82, NIP-34
+	// repositories use the `a` tag (30617:<pubkey>:<id>); `repository` is for
+	// git-cloneable URLs only.
 	var nip34Repo, nip34Relay string
+	repository := cfg.Repository
 	if cfg.NIP34Repo != nil {
 		// Format: "30617:pubkey:identifier"
 		nip34Repo = "30617:" + cfg.NIP34Repo.Pubkey + ":" + cfg.NIP34Repo.Identifier
 		if len(cfg.NIP34Repo.Relays) > 0 {
 			nip34Relay = cfg.NIP34Repo.Relays[0]
 		}
+		repository = ""
 	}
 
 	// Software Application event
@@ -500,7 +504,7 @@ func BuildEventSet(params BuildEventSetParams) *EventSet {
 		Summary:     cfg.Summary,
 		Website:     cfg.Website,
 		License:     cfg.License,
-		Repository:  cfg.Repository,
+		Repository:  repository,
 		NIP34Repo:   nip34Repo,
 		NIP34Relay:  nip34Relay,
 		Tags:        cfg.Tags,

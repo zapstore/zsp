@@ -500,6 +500,37 @@ func TestBuildEventSet(t *testing.T) {
 	}
 }
 
+func TestBuildEventSetNIP34UsesATagOnly(t *testing.T) {
+	apkInfo := &apk.APKInfo{
+		PackageID:       "com.example.app",
+		VersionName:     "1.0.0",
+		VersionCode:     1,
+		SHA256:          "abc123",
+		FileSize:        1024,
+		CertFingerprint: "cert123",
+		Architectures:   []string{"arm64-v8a"},
+	}
+	cfg := &config.Config{
+		Repository: "naddr1qqxxummnw3ez6ct8v4h8gucpz3mhxue69uhhyetvv9ujumn8d96zuer9wcpzqateqake4lc2fn77lflzq30jfpk8uhvtccalc66989er8cdmljceqvzqqqrhnyvqrmeh",
+		NIP34Repo: &config.NIP34RepoPointer{
+			Pubkey:     "7579076d9aff0a4cfdefa7e2045f2486c7e5d8bc63bfc6b45397233e1bbfcb19",
+			Identifier: "nostr-agents",
+			Relays:     []string{"wss://relay.ngit.dev"},
+		},
+	}
+
+	events := BuildEventSet(BuildEventSetParams{
+		APKInfo: apkInfo, Config: cfg, Pubkey: "pubkey123", BlossomURL: "https://cdn.example.com/abc123.apk",
+	})
+	if repoTags := filterExactTag(events.AppMetadata.Tags, "repository"); len(repoTags) != 0 {
+		t.Errorf("NIP-34 listing must not emit repository tag, got %v", repoTags)
+	}
+	aTags := filterExactTag(events.AppMetadata.Tags, "a")
+	if len(aTags) != 1 || aTags[0][1] != "30617:7579076d9aff0a4cfdefa7e2045f2486c7e5d8bc63bfc6b45397233e1bbfcb19:nostr-agents" || aTags[0][2] != "wss://relay.ngit.dev" {
+		t.Errorf("a tags = %v, want NIP-34 coordinate with relay hint", aTags)
+	}
+}
+
 func TestBuildEventSetReleaseVersion(t *testing.T) {
 	apkInfo := &apk.APKInfo{
 		PackageID:   "com.example.app",
