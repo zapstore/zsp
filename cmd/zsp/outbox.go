@@ -26,19 +26,6 @@ func blossomFromEnv() string {
 	return config.GetEnv("BLOSSOM_URL")
 }
 
-func pubkeyFromLocalSignWith() string {
-	signWith, err := config.GetSignWith()
-	if err != nil || !strings.HasPrefix(signWith, "nsec1") {
-		return ""
-	}
-	signer, err := nostrpkg.NewNsecSigner(signWith)
-	if err != nil {
-		return ""
-	}
-	defer signer.Close()
-	return signer.PublicKey()
-}
-
 // outboxAwarenessNote returns a short, non-blocking nudge when a publisher is
 // relying solely on Zapstore's default relay or Blossom server (neither
 // configured via env nor declared in kind 10002 / kind 10063). It returns ""

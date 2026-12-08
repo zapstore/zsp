@@ -34,15 +34,15 @@ type outboxMirrorInput struct {
 
 // mirrorToOutbox best-effort mirrors uploaded blobs and signed events to the
 // signer's NIP-65 write relays (kind 10002) and BUD-03 Blossom servers (kind
-// 10063). It never fails a publish: any complete mirror failure becomes a
-// warning.
-func mirrorToOutbox(ctx context.Context, in outboxMirrorInput) []string {
+// 10063), returning the discovered outbox. It never fails a publish: any
+// complete mirror failure becomes a warning.
+func mirrorToOutbox(ctx context.Context, in outboxMirrorInput) (internalnostr.Outbox, []string) {
 	if in.options.SkipProofCheck || in.pubkey == "" || ctx.Err() != nil {
-		return nil
+		return internalnostr.Outbox{}, nil
 	}
 	discovery := internalnostr.DiscoveryRelays(in.primaryRelays)
 	if len(discovery) == 0 {
-		return nil
+		return internalnostr.Outbox{}, nil
 	}
 	outbox := internalnostr.FetchOutbox(ctx, in.pubkey, discovery)
 	var warnings []string
@@ -60,7 +60,7 @@ func mirrorToOutbox(ctx context.Context, in outboxMirrorInput) []string {
 			warnings = append(warnings, "couldn't mirror events to your NIP-65 write relays (kind 10002)")
 		}
 	}
-	return warnings
+	return outbox, warnings
 }
 
 func mirrorBlobsToOutbox(ctx context.Context, servers []string, in outboxMirrorInput) bool {

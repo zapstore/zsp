@@ -58,7 +58,8 @@ func TestPublicStructFieldsMatchContract(t *testing.T) {
 		{CheckResult{}, []string{"AppID", "CertificateHash", "Listed", "Proof", "PublishedVersionCode", "Signer", "Authorized", "Warnings"}},
 		{ProofStatus{}, []string{"Owner", "Delegate", "ExpiresAt"}},
 		{EventIDs{}, []string{"Application", "Release", "Assets"}},
-		{PublishResult{}, []string{"ID", "Status", "AppID", "CertificateHash", "LineageHashes", "Events", "Uploads", "Relays", "Warnings"}},
+		{Outbox{}, []string{"WriteRelays", "BlossomServers"}},
+		{PublishResult{}, []string{"ID", "Status", "AppID", "Signer", "CertificateHash", "LineageHashes", "Events", "Uploads", "Relays", "Outbox", "Warnings"}},
 		{BlobResult{}, []string{"URL", "Hash", "Size", "Type", "Uploaded", "Accepted", "Message"}},
 		{RelayResult{}, []string{"RelayURL", "EventID", "Accepted", "Duplicate", "Pending", "Message"}},
 	}

@@ -31,8 +31,13 @@ var DefaultDiscoveryRelays = []string{
 
 // Outbox holds a pubkey's NIP-65 write relays and BUD-03 Blossom servers.
 type Outbox struct {
-	WriteRelays    []string
-	BlossomServers []string
+	WriteRelays    []string `json:"write_relays,omitempty"`
+	BlossomServers []string `json:"blossom_servers,omitempty"`
+}
+
+// IsZero reports whether neither list has any entries.
+func (o Outbox) IsZero() bool {
+	return len(o.WriteRelays) == 0 && len(o.BlossomServers) == 0
 }
 
 // DiscoveryRelays returns the relays to query for a pubkey's kind 10002 and

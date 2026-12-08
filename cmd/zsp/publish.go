@@ -123,7 +123,7 @@ func publishCommand(ctx context.Context, opts *cli.Options) int {
 		return writePublishError(opts, err, []*zsp.APK{selected}, result)
 	}
 	result.Warnings = append(fetchWarnings, result.Warnings...)
-	return writePublishSuccess(ctx, opts, result, selected)
+	return writePublishSuccess(opts, result, selected)
 }
 
 func loadPublicConfig(opts *cli.Options) (zsp.Config, error) {
@@ -277,7 +277,7 @@ func closeCandidates(candidates []*zsp.APK) {
 	}
 }
 
-func writePublishSuccess(ctx context.Context, opts *cli.Options, result *zsp.PublishResult, selected *zsp.APK) int {
+func writePublishSuccess(opts *cli.Options, result *zsp.PublishResult, selected *zsp.APK) int {
 	if opts.Global.JSON {
 		if result.Warnings == nil {
 			result.Warnings = []string{}
@@ -301,9 +301,7 @@ func writePublishSuccess(ctx context.Context, opts *cli.Options, result *zsp.Pub
 		{Key: "Release", Value: result.ID},
 	}, notes)
 	if !opts.Publish.Quiet {
-		configuredRelays := relaysFromEnv()
-		outbox := fetchCLIOutbox(ctx, pubkeyFromLocalSignWith(), configuredRelays)
-		if note := outboxAwarenessNote(outbox, configuredRelays, blossomFromEnv()); note != "" {
+		if note := outboxAwarenessNote(result.Outbox, relaysFromEnv(), blossomFromEnv()); note != "" {
 			fmt.Fprintln(os.Stdout, ui.StatusLine("info", note))
 		}
 	}

@@ -1,9 +1,13 @@
 package main
 
 import (
+	"io"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/zapstore/zsp/v2"
+	"github.com/zapstore/zsp/v2/internal/cli"
 	nostrpkg "github.com/zapstore/zsp/v2/internal/nostr"
 )
 
@@ -41,4 +45,60 @@ func TestOutboxAwarenessNote(t *testing.T) {
 	if diversifiedEnv != "" {
 		t.Fatalf("diversified env = %q, want empty", diversifiedEnv)
 	}
+}
+
+func TestWritePublishSuccessUsesResultOutboxForAnySigner(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("SIGN_WITH", "bunker://0000000000000000000000000000000000000000000000000000000000000001?relay=ws://127.0.0.1:1")
+	t.Setenv("RELAYS", nostrpkg.DefaultRelay)
+	t.Setenv("BLOSSOM_URL", "")
+
+	apk := &zsp.APK{AppID: "dev.example.app", VersionName: "1.0.0", VersionCode: 1}
+	opts := &cli.Options{}
+
+	diversified := captureStdout(t, func() {
+		writePublishSuccess(opts, &zsp.PublishResult{
+			ID:     "event-1",
+			Status: "published",
+			Signer: "0000000000000000000000000000000000000000000000000000000000000001",
+			Outbox: zsp.Outbox{
+				WriteRelays:    []string{"wss://nos.lol"},
+				BlossomServers: []string{"https://blossom.primal.net"},
+			},
+		}, apk)
+	})
+	if strings.Contains(diversified, "Tip:") {
+		t.Fatalf("diversified result.Outbox should suppress tip for bunker signer, got:\n%s", diversified)
+	}
+
+	undiversified := captureStdout(t, func() {
+		writePublishSuccess(opts, &zsp.PublishResult{
+			ID:     "event-2",
+			Status: "published",
+			Signer: "0000000000000000000000000000000000000000000000000000000000000001",
+		}, apk)
+	})
+	if !strings.Contains(undiversified, "Tip:") {
+		t.Fatalf("empty result.Outbox should print tip, got:\n%s", undiversified)
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	orig := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	os.Stdout = w
+	t.Cleanup(func() { os.Stdout = orig })
+
+	fn()
+	_ = w.Close()
+	out, err := io.ReadAll(r)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	return string(out)
 }

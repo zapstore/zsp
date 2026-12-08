@@ -87,7 +87,7 @@ func Publish(ctx context.Context, config PublishConfig, candidate *APK, options 
 	}
 	defer signer.Close()
 	result = &PublishResult{
-		AppID: verified.appID, CertificateHash: verified.certificateHash,
+		AppID: verified.appID, Signer: signer.PublicKey(), CertificateHash: verified.certificateHash,
 		LineageHashes: append([]string(nil), verified.lineageHashes...),
 	}
 	publisher := internalnostr.NewPublisher(relayURLs)
@@ -381,7 +381,7 @@ func Publish(ctx context.Context, config PublishConfig, candidate *APK, options 
 			result.Status = "pending"
 		}
 	}
-	mirrorWarnings := mirrorToOutbox(ctx, outboxMirrorInput{
+	outbox, mirrorWarnings := mirrorToOutbox(ctx, outboxMirrorInput{
 		pubkey:         signer.PublicKey(),
 		primaryBlossom: blossomURL,
 		primaryRelays:  relayURLs,
@@ -393,6 +393,7 @@ func Publish(ctx context.Context, config PublishConfig, candidate *APK, options 
 		signer:         signer,
 		options:        options,
 	})
+	result.Outbox = outbox
 	result.Warnings = append(result.Warnings, mirrorWarnings...)
 	published = true
 	return result, nil

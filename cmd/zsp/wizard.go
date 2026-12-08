@@ -632,10 +632,12 @@ type wizardIdentityState struct {
 	privateKey  crypto.PrivateKey
 	certificate *x509.Certificate
 	// proofPending means the proof goes with the first release.
-	proofPending bool
-	published    bool
-	summary      string
-	details      []ui.KeyValue
+	proofPending    bool
+	published       bool
+	publishedSigner string
+	outbox          zsp.Outbox
+	summary         string
+	details         []ui.KeyValue
 }
 
 func (s *wizardIdentityState) close() {
@@ -992,6 +994,8 @@ func wizardPublishNow(ctx context.Context, run wizardRun, selected *zsp.APK, sta
 		return wizardError("Publication stopped", err)
 	}
 	state.published = true
+	state.publishedSigner = result.Signer
+	state.outbox = result.Outbox
 	title, notes := publishOutcome(result)
 	ui.WritePanel(os.Stdout, "success", title, []ui.KeyValue{{Key: "Release", Value: result.ID}}, notes)
 	return 0
@@ -1156,7 +1160,12 @@ func wizardOutboxTip(ctx context.Context, state *wizardIdentityState) {
 		}
 	}
 	configuredRelays := relaysFromEnv()
-	outbox := fetchCLIOutbox(ctx, pubkey, configuredRelays)
+	var outbox nostrpkg.Outbox
+	if state != nil && state.published && state.publishedSigner == pubkey {
+		outbox = state.outbox
+	} else {
+		outbox = fetchCLIOutbox(ctx, pubkey, configuredRelays)
+	}
 	if note := outboxAwarenessNote(outbox, configuredRelays, blossomFromEnv()); note != "" {
 		ui.PrintInfo(note)
 	}

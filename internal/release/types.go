@@ -8,6 +8,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	internalnostr "github.com/zapstore/zsp/v2/internal/nostr"
 )
 
 // Config contains source resolution and publication metadata.
@@ -235,16 +237,21 @@ type EventIDs struct {
 	Assets      []string `json:"assets"`
 }
 
+// Outbox holds a pubkey's NIP-65 write relays and BUD-03 Blossom servers.
+type Outbox = internalnostr.Outbox
+
 // PublishResult records all known upload and relay outcomes.
 type PublishResult struct {
 	ID              string        `json:"id"`
 	Status          string        `json:"status"`
 	AppID           string        `json:"app_id"`
+	Signer          string        `json:"signer,omitempty"`
 	CertificateHash string        `json:"certificate_hash"`
 	LineageHashes   []string      `json:"lineage_hashes,omitempty"`
 	Events          EventIDs      `json:"events"`
 	Uploads         []BlobResult  `json:"uploads"`
 	Relays          []RelayResult `json:"relays"`
+	Outbox          Outbox        `json:"outbox,omitzero"`
 	Warnings        []string      `json:"warnings"`
 }
 

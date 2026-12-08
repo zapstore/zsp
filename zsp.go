@@ -53,6 +53,8 @@ type (
 	ProofSignature = release.ProofSignature
 	// EventIDs identifies the events produced for a publication.
 	EventIDs = release.EventIDs
+	// Outbox holds a pubkey's NIP-65 write relays and BUD-03 Blossom servers.
+	Outbox = release.Outbox
 	// PublishResult records all known upload and relay outcomes.
 	PublishResult = release.PublishResult
 	// BlobResult records one Blossom upload outcome.
